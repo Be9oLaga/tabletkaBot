@@ -1,0 +1,6 @@
+[MASTER]
+ignore=telebot
+
+[MESSAGES CONTROL]
+disable=import-error,no-member
+
