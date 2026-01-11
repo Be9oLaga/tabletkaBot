@@ -1,0 +1,8 @@
+# Игнорируем ненужные файлы при деплое на Railway
+node_modules/
+npm-debug.log
+.env
+.env.local
+README.md
+.railway/
+

@@ -1,18 +1,8 @@
 import { useEffect, useState } from 'react'
-import './type/data.d.ts'
-
-interface City {
-  name: string
-  timezone: string
-}
-
-interface Medication {
-  id: string
-  name: string
-  time: string
-  scheduleType: 'everyDay' | 'everyOtherDay' | 'everyTwoDays' | 'custom'
-  customDays: number[] // Дни недели: 0-воскресенье, 1-понедельник и т.д.
-}
+import { getUserData, saveUserData, addMedication, deleteMedication } from './utils/api'
+import type { City, Medication } from './utils/api'
+import { useReminders } from './hooks/useReminders'
+import { requestNotificationPermission } from './utils/notifications'
 
 // Список основных городов России с их часовыми поясами
 const RUSSIAN_CITIES: City[] = [
@@ -100,87 +90,97 @@ function App() {
     scheduleType: 'everyDay',
     customDays: []
   })
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  // Инициализация Telegram WebApp
+  // Запрос разрешения на уведомления при загрузке
   useEffect(() => {
-    const tg = window.Telegram?.WebApp
-    if (tg) {
-      tg.ready()
-      tg.expand()
-    }
+    requestNotificationPermission()
   }, [])
 
-  // Загрузка сохраненных данных
+  // Загрузка данных пользователя
   useEffect(() => {
-    const saved = localStorage.getItem('medicationData')
-    if (saved) {
+    const loadData = async () => {
       try {
-        const data = JSON.parse(saved)
-        if (data.city) setSelectedCity(data.city)
-        if (data.medications) setMedications(data.medications)
-        if (data.city) setStep('medication')
-      } catch (e) {
-        console.error('Ошибка загрузки данных:', e)
+        setLoading(true)
+        const userData = await getUserData()
+        if (userData.city) {
+          setSelectedCity(userData.city)
+          setStep('medication')
+        }
+        if (userData.medications) {
+          setMedications(userData.medications)
+        }
+      } catch (err) {
+        console.error('Ошибка загрузки данных:', err)
+        setError('Не удалось загрузить данные. Убедитесь, что сервер запущен.')
+      } finally {
+        setLoading(false)
       }
     }
+    loadData()
   }, [])
 
-  // Сохранение данных
-  const saveData = () => {
-    const tg = window.Telegram?.WebApp
-    const userId = tg?.initDataUnsafe?.user?.id
-    
-    const data = {
-      city: selectedCity,
-      medications: medications,
-      userId: userId
-    }
-    localStorage.setItem('medicationData', JSON.stringify(data))
-    
-    // Отправка данных в бота через Telegram WebApp
-    if (tg && tg.sendData) {
-      tg.sendData(JSON.stringify(data))
-    }
-    
-    // Также отправляем через обычное сообщение боту (если есть доступ к боту)
-    if (tg && tg.initDataUnsafe?.user) {
-      // Данные будут получены ботом через обработчик сообщений
-    }
-  }
+  // Используем хук для напоминаний
+  useReminders(medications)
 
-  const handleCitySelect = (city: City) => {
+  const handleCitySelect = async (city: City) => {
     setSelectedCity(city)
     setStep('medication')
-    saveData()
+    try {
+      await saveUserData(city, medications)
+    } catch (err) {
+      console.error('Ошибка сохранения города:', err)
+      setError('Не удалось сохранить город')
+    }
   }
 
-  const handleAddMedication = () => {
+  const handleAddMedication = async () => {
     if (!currentMedication.name || !currentMedication.time) {
       alert('Заполните название и время приема')
       return
     }
 
-    const newMedication: Medication = {
-      id: Date.now().toString(),
-      name: currentMedication.name!,
-      time: currentMedication.time!,
-      scheduleType: currentMedication.scheduleType || 'everyDay',
-      customDays: currentMedication.customDays || []
-    }
+    try {
+      setLoading(true)
+      const newMedication = await addMedication({
+        name: currentMedication.name!,
+        time: currentMedication.time!,
+        scheduleType: currentMedication.scheduleType || 'everyDay',
+        customDays: currentMedication.customDays || []
+      })
 
-    setMedications([...medications, newMedication])
-    setCurrentMedication({
-      name: '',
-      time: '',
-      scheduleType: 'everyDay',
-      customDays: []
-    })
-    saveData()
+      setMedications([...medications, newMedication])
+      setCurrentMedication({
+        name: '',
+        time: '',
+        scheduleType: 'everyDay',
+        customDays: []
+      })
+
+      // Сохраняем обновленный список
+      await saveUserData(selectedCity, [...medications, newMedication])
+    } catch (err) {
+      console.error('Ошибка добавления напоминания:', err)
+      setError('Не удалось добавить напоминание')
+    } finally {
+      setLoading(false)
+    }
   }
 
-  const handleDeleteMedication = (id: string) => {
-    setMedications(medications.filter(m => m.id !== id))
-    saveData()
+  const handleDeleteMedication = async (id: string) => {
+    try {
+      setLoading(true)
+      await deleteMedication(id)
+      const updatedMedications = medications.filter(m => m.id !== id)
+      setMedications(updatedMedications)
+      await saveUserData(selectedCity, updatedMedications)
+    } catch (err) {
+      console.error('Ошибка удаления напоминания:', err)
+      setError('Не удалось удалить напоминание')
+    } finally {
+      setLoading(false)
+    }
   }
 
   const toggleCustomDay = (day: number) => {
@@ -205,6 +205,18 @@ function App() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4">
       <div className="max-w-2xl mx-auto">
+        {error && (
+          <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
+            <p className="text-red-800 text-sm">{error}</p>
+            <button
+              onClick={() => setError(null)}
+              className="text-red-600 hover:text-red-800 text-xs mt-2"
+            >
+              Закрыть
+            </button>
+          </div>
+        )}
+
         {step === 'city' && (
           <div className="bg-white rounded-lg shadow-xl p-6">
             <h1 className="text-3xl font-bold text-gray-800 mb-6 text-center">
@@ -278,6 +290,7 @@ function App() {
                       onChange={(e) => setCurrentMedication({ ...currentMedication, name: e.target.value })}
                       placeholder="Например: Витамин D"
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      disabled={loading}
                     />
                   </div>
 
@@ -290,6 +303,7 @@ function App() {
                       value={currentMedication.time}
                       onChange={(e) => setCurrentMedication({ ...currentMedication, time: e.target.value })}
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      disabled={loading}
                     />
                   </div>
 
@@ -305,6 +319,7 @@ function App() {
                         customDays: e.target.value !== 'custom' ? [] : currentMedication.customDays
                       })}
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      disabled={loading}
                     >
                       <option value="everyDay">Каждый день</option>
                       <option value="everyOtherDay">Через день</option>
@@ -324,11 +339,12 @@ function App() {
                             key={index}
                             type="button"
                             onClick={() => toggleCustomDay(index)}
+                            disabled={loading}
                             className={`px-4 py-2 rounded-lg border transition-colors ${
                               currentMedication.customDays?.includes(index)
                                 ? 'bg-indigo-600 text-white border-indigo-600'
                                 : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                            }`}
+                            } ${loading ? 'opacity-50 cursor-not-allowed' : ''}`}
                           >
                             {day}
                           </button>
@@ -339,9 +355,10 @@ function App() {
 
                   <button
                     onClick={handleAddMedication}
-                    className="w-full bg-indigo-600 text-white py-2 px-4 rounded-lg hover:bg-indigo-700 transition-colors"
+                    disabled={loading}
+                    className="w-full bg-indigo-600 text-white py-2 px-4 rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Добавить напоминание
+                    {loading ? 'Добавление...' : 'Добавить напоминание'}
                   </button>
                 </div>
               </div>
@@ -372,7 +389,8 @@ function App() {
                         </div>
                         <button
                           onClick={() => handleDeleteMedication(med.id)}
-                          className="text-red-600 hover:text-red-800 text-sm"
+                          disabled={loading}
+                          className="text-red-600 hover:text-red-800 text-sm disabled:opacity-50"
                         >
                           Удалить
                         </button>
@@ -383,31 +401,13 @@ function App() {
               )}
 
               {medications.length > 0 && (
-                <div className="mt-6 space-y-3">
-                  <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
-                    <p className="text-green-800 text-sm mb-2">
-                      ✅ Напоминания настроены! Бот будет отправлять вам уведомления в указанное время.
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      const tg = window.Telegram?.WebApp
-                      if (tg && tg.sendData) {
-                        const data = {
-                          city: selectedCity,
-                          medications: medications,
-                          userId: tg.initDataUnsafe?.user?.id
-                        }
-                        tg.sendData(JSON.stringify(data))
-                        alert('Данные отправлены боту!')
-                      } else {
-                        alert('Откройте приложение через Telegram бота для отправки данных.')
-                      }
-                    }}
-                    className="w-full bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 transition-colors"
-                  >
-                    📤 Отправить данные боту
-                  </button>
+                <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded-lg">
+                  <p className="text-green-800 text-sm mb-2">
+                    ✅ Напоминания настроены! Вы будете получать уведомления в указанное время.
+                  </p>
+                  <p className="text-green-700 text-xs">
+                    Убедитесь, что разрешили уведомления в браузере для корректной работы напоминаний.
+                  </p>
                 </div>
               )}
             </div>

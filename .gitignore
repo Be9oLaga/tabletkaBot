@@ -23,6 +23,8 @@ build/
 # Environment variables
 .env
 .env.local
+.env.production
+.env*.local
 
 # IDE
 .vscode/
@@ -36,6 +38,7 @@ Thumbs.db
 
 # User data (можно закомментировать, если хотите сохранять в git)
 user_data.json
+data/users.json
 
 # Functions
 functions/node_modules/
