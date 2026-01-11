@@ -9,7 +9,8 @@ const app = express();
 const PORT = process.env.PORT || 3001;
 // В Railway данные хранятся в папке data внутри server
 // Для локальной разработки можно использовать path.join(__dirname, '..', 'data')
-const DATA_DIR = path.join(__dirname, 'data');
+// Путь к данным: на Railway - внутри server/, локально может быть ../data
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 
 // Middleware
 app.use(cors());
@@ -182,12 +183,28 @@ app.get('/api/health', (req, res) => {
 
 // Запуск сервера
 async function start() {
-  await ensureDataDir();
-  app.listen(PORT, () => {
-    console.log(`Сервер запущен на порту ${PORT}`);
-    console.log(`Данные хранятся в: ${DATA_DIR}`);
-  });
+  try {
+    await ensureDataDir();
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`Сервер запущен на порту ${PORT}`);
+      console.log(`Данные хранятся в: ${DATA_DIR}`);
+    });
+  } catch (error) {
+    console.error('Ошибка запуска сервера:', error);
+    process.exit(1);
+  }
 }
+
+// Обработка необработанных ошибок
+process.on('uncaughtException', (error) => {
+  console.error('Необработанная ошибка:', error);
+  // Не завершаем процесс, чтобы сервер продолжал работать
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('Необработанное отклонение промиса:', reason);
+  // Не завершаем процесс, чтобы сервер продолжал работать
+});
 
 start();
 

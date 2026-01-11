@@ -12,11 +12,11 @@ RUN npm ci --only=production
 COPY . .
 
 # Создаем папку для данных
-RUN mkdir -p /app/data
+RUN mkdir -p /app/data && chmod 755 /app/data
 
 # Открываем порт
 EXPOSE 3001
 
 # Запускаем приложение
-CMD ["npm", "start"]
+CMD ["node", "index.js"]
 
